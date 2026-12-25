@@ -1,16 +1,95 @@
 # mc-dev-serve
 
-> All-in-one Docker sandbox, multi-server daemon, CLI, and MCP server for automated Minecraft server & plugin development, dual-server parity diffing, and benchmarking.
+> All-in-one Docker sandbox, multi-server daemon, CLI, and MCP server for automated Minecraft server & plugin development, dual-server parity diffing, and load benchmarking.
 
 ## Repository Overview
 
-- Language: Go (single static binary with `CGO_ENABLED=0`) + single multi-arch Docker image (`linux/amd64`, `linux/arm64`)
-- Role in `smile-minecraft` 4-repo topology: Automated test server control plane (alongside `mc-spec`, `mc-asset`, and `BloodCraft`)
-- Planned CLI & MCP surface: `start`, `list`, `deploy`, `exec`, `logs`, `reset`, `diff`, `bench`, `daemon`, `mcp`
+- Language: Go (single static binary, `CGO_ENABLED=0`) + one multi-arch Docker image (`linux/amd64`, `linux/arm64`)
+- Role in the `smile-minecraft` 4-repo topology: automated test control plane, alongside `mc-spec`, `mc-asset` and `BloodCraft`
+- One binary is three surfaces that share one operation layer: host CLI, stdio MCP server (`mc-dev-serve mcp`), in-container daemon (`daemon`, `:7777`)
+- Instances run under `/work/<instance-id>/` on `tmpfs`; artifacts are cached in `/cache` and fetched on demand (Mojang Piston Meta, PaperMC Fill API, Purpur API, GitHub Releases for PumpkinMC, Adoptium for JRE)
+- Every instance gets a unique game port (25565-25585), a unique RCON port (25575-25595), an enforced memory/CPU quota and a deterministic test world; `reset` restores the clean snapshot in under 0.5 s
+- Supported cores: `vanilla`, `paper`, `folia`, `velocity`, `purpur`, `pumpkin`
+
+## CLI Commands
+
+Every command accepts `--daemon-url` (env `MC_DEV_SERVE_URL`) and `--json`; `--json` stdout equals the matching MCP tool result, errors go to stderr.
+
+- `mc-dev-serve start` — `--core`, `--version`, `--build`, `--id`, `--port`, `--memory`, `--cpus`, `--seed`, `--pack`, repeatable `--plugin`
+- `mc-dev-serve list` — instances with state, ports, directory, quota, hosted pack
+- `mc-dev-serve deploy` — `--file`, `--kind plugin|core|pack`, `--strategy reload|restart`, `--reload-command`
+- `mc-dev-serve exec` — `--transport auto|stdin|rcon|msmp`, `--timeout 10s`, command as positional arguments
+- `mc-dev-serve logs` — `--since`, `--limit`, `--tail`; ranked Top-N diagnostics (`gradle-compile`, `maven-compile`, `cargo-compile`, `java-stacktrace`, `rust-panic`, `watchdog`)
+- `mc-dev-serve reset` — restore the clean world snapshot (< 0.5 s) and restart on the same ports
+- `mc-dev-serve diff` — `--oracle`, `--target`, `--scenario`, `--all-builtins`, `--top`, `--out`, `--bloodcraft-bin`
+- `mc-dev-serve bench` — `--bots`, `--scenario`, `--duration`, `--profiler auto|spark|jfr|none`, `--allow-shared`, `--top`, `--out`, `--bloodcraft-bin`
+- `mc-dev-serve stop` — graceful stop of one instance
+- `mc-dev-serve daemon` — `--addr` (:7777), `--cache-dir` (/cache), `--work-dir` (/work)
+- `mc-dev-serve health` / `status` — `/healthz`
+- `mc-dev-serve mcp` — MCP stdio server with the 8 tools below
+- `mc-dev-serve version` / `help`
+
+## MCP Tools (8)
+
+- `dev_serve_start` — `core`, `id`, `version`, `build`, `port`, `memoryMb`, `cpus`, `seed`, `pack`, `plugins`
+- `dev_serve_list` — no arguments
+- `dev_serve_deploy` — `instance`, `file`, `filename`, `kind`, `strategy`, `command`
+- `dev_serve_exec` — `instance`, `command`, `transport`, `timeout`
+- `dev_serve_logs` — `instance`, `since`, `limit`, `tail`
+- `dev_serve_reset` — `instance`
+- `dev_serve_diff` — `oracle`, `target`, `scenario`, `allBuiltins`, `top`, `out`, `bloodcraftBin`
+- `dev_serve_bench` — `instance`, `bots`, `scenario`, `duration`, `profiler`, `allowShared`, `top`, `out`, `bloodcraftBin`
+
+## Builtin Vanilla Parity Scenarios (5)
+
+- `movement-zero-pullback` — player movement, position and server pullbacks
+- `block-place-break` — block placement and breaking state
+- `redstone-piston-pulse` — redstone power and piston extend/retract
+- `fluid-water-flow` — water source placement and flow reach
+- `inventory-container-sync` — inventory clicks and container contents
+
+`--scenario` also accepts `builtin:<name>` or a custom YAML/JSON scenario file. A diff report carries `verdict` (`pass`/`fail`), `counts` (`blocks`, `entities`, `pullbacks`, `packets`, `conditions`), `topDiffs`, `metrics`, `reportPath`, `oracleTracePath`, `targetTracePath`.
+
+## Resource Pack Hosting
+
+- `--pack` accepts an `mc-asset` `manifest.json` (`name`, `version`, `format: "zip"`, `zip`, `sha1`, `size`) or a bare `.zip`
+- Served at `GET /packs/<instance-id>/<sha1>.zip` with `ETag`, `Content-Type: application/zip` and `HEAD` support
+- The daemon writes `resource-pack` and `resource-pack-sha1` into the instance `server.properties`; a SHA-1 mismatch is rejected
+
+## Agent Skills
+
+- [skills/plugin-dev-pipeline/SKILL.md](./skills/plugin-dev-pipeline/SKILL.md) — plugin pipeline: mc-spec → git worktree → mc-asset → start --pack → build/deploy/verify/logs/reset → exclusive bench → mandatory human verification and AI disclosure gate before Modrinth/Hangar/SpigotMC
+- [skills/core-parity-fix-pipeline/SKILL.md](./skills/core-parity-fix-pipeline/SKILL.md) — core parity pipeline: mc-spec → git worktree → oracle/target pair → diff with the builtin scenarios → fix to `verdict: "pass"` → mandatory human verification and AI disclosure gate before an upstream pull request
+
+## Environment Variables
+
+- `MC_DEV_SERVE_URL` — daemon base URL used by the CLI
+- `MC_DEV_SERVE_ADDR` — daemon listen address (default `:7777`)
+- `MC_DEV_SERVE_CACHE_DIR` — shared artifact cache (default `/cache`)
+- `MC_DEV_SERVE_WORK_DIR` — ephemeral instance work directory (default `/work`)
+- `BLOODCRAFT_BIN` — BloodCraft CLI driven by `diff` and `bench` (default `bloodcraft`)
 
 ## Key Files
 
-- [README.md](./README.md): English overview, architecture, and planned CLI/MCP specification
+- [README.md](./README.md): English overview, CLI/MCP reference and architecture
 - [README.zh-TW.md](./README.zh-TW.md): Traditional Chinese overview
-- [cmd/mc-dev-serve/main.go](./cmd/mc-dev-serve/main.go): Binary entrypoint
-- [.github/workflows/ci.yml](./.github/workflows/ci.yml): Formatting, vet, race tests, and cross-platform static build checks
+- [cmd/mc-dev-serve/main.go](./cmd/mc-dev-serve/main.go): binary entrypoint
+- [internal/cli/cli.go](./internal/cli/cli.go): CLI commands and flags; [internal/cli/ops.go](./internal/cli/ops.go): shared operation layer
+- [internal/mcp/tools.go](./internal/mcp/tools.go): the 8 MCP tool definitions
+- [internal/daemon/daemon.go](./internal/daemon/daemon.go): in-container HTTP control plane
+- [internal/instance/manager.go](./internal/instance/manager.go): instance lifecycle, isolation and reset
+- [internal/packhost/packhost.go](./internal/packhost/packhost.go): resource pack manifest, SHA-1 verification and HTTP hosting
+- [internal/scenario/builtins.go](./internal/scenario/builtins.go): the 5 builtin parity scenarios
+- [internal/bench/engine.go](./internal/bench/engine.go): exclusive load benchmark report
+- [tests/phase3_worktree_parallel_test.go](./tests/phase3_worktree_parallel_test.go): three parallel git worktrees on one daemon, zero port/world/pack conflicts
+- [Dockerfile](./Dockerfile): multi-arch image (Go binary + Temurin 21 JRE, no pre-baked cores)
+- [scripts/verify.sh](./scripts/verify.sh) and [.github/workflows/ci.yml](./.github/workflows/ci.yml): gofmt, vet, race tests and cross-build checks
+
+## Development
+
+```bash
+gofmt -l .
+go vet ./...
+go test -race ./...
+go build ./...
+```
