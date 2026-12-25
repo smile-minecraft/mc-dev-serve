@@ -821,12 +821,15 @@ func TestEnginePersistsCompleteDiffsWhileReturningCompactTopN(t *testing.T) {
 		},
 	}
 	runner := &stubRunner{
-		divergeTarget: func(_ BotRequest, lines []string) []string {
-			out := append([]string{}, lines...)
-			for i := 0; i < 6; i++ {
-				out = append(out, traceLine(DirectionS2C, PacketBlockUpdate, i+1, map[string]any{
-					"x": i, "y": 64, "z": 0, "state": "minecraft:stone",
-				}))
+		override: func(req BotRequest) []string {
+			out := traceLines(req)
+			if req.Side == SideTarget {
+				for i := 0; i < 6; i++ {
+					out = append(out, traceLine(scenario.DirectionS2C, "block_update", i+1, map[string]any{
+						"position": scenario.Vec3{X: float64(i), Y: 64, Z: 0},
+						"block":    "minecraft:stone",
+					}))
+				}
 			}
 			return out
 		},
@@ -867,6 +870,9 @@ func TestEnginePersistsCompleteDiffsWhileReturningCompactTopN(t *testing.T) {
 }
 
 func TestBloodCraftRunnerResolvesRelativeTracePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stub requires POSIX sh")
+	}
 	tmp := t.TempDir()
 	prev, err := os.Getwd()
 	if err != nil {
@@ -880,17 +886,30 @@ func TestBloodCraftRunnerResolvesRelativeTracePath(t *testing.T) {
 	if err := os.MkdirAll("relout", 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
+	script := filepath.Join(tmp, "bloodcraft")
+	body := `#!/bin/sh
+trace=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--trace-packets" ]; then
+    trace="$2"
+    shift 2
+    continue
+  fi
+  shift
+done
+printf '%s\n' '{"direction":"C2S","packet":"move_player","tick":1,"payload":{"position":[0,64,0]}}' > "$trace"
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write stub: %v", err)
+	}
+
 	builtin, err := scenario.Builtin("block-place-break")
 	if err != nil {
 		t.Fatalf("Builtin: %v", err)
 	}
 	speedUp(builtin)
 
-	runner := &BloodCraftRunner{
-		Bin:  os.Args[0],
-		Args: []string{"-test.run=^TestBloodCraftHelperProcess$", "--"},
-	}
-	t.Setenv("MC_DEV_SERVE_DIFF_HELPER", "1")
+	runner := NewBloodCraftRunner(script)
 	res, err := runner.Run(context.Background(), BotRequest{
 		Side:      SideOracle,
 		Host:      "127.0.0.1",
@@ -909,6 +928,9 @@ func TestBloodCraftRunnerResolvesRelativeTracePath(t *testing.T) {
 	}
 	if _, err := os.Stat(res.TracePath); err != nil {
 		t.Fatalf("expected trace file at %s: %v", res.TracePath, err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "relout", "relout")); err == nil {
+		t.Fatal("unexpected nested relout/relout directory created")
 	}
 }
 
