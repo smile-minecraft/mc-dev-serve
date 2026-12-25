@@ -54,11 +54,12 @@ Commands:
   exec                    Run one console command on an instance
   logs                    Print the ranked Top-N diagnostics of an instance log
   diff                    Diff two instances on a declarative parity scenario
+  bench                   Run the exclusive multi-bot load benchmark with Spark or JFR
   reset                   Restore the clean world snapshot of an instance
   stop                    Gracefully stop an instance
   daemon                  Run the in-container daemon HTTP server (:7777)
   health (status)         Query daemon /healthz
-  mcp                     Serve the MCP stdio server with the 7 dev tools
+  mcp                     Serve the MCP stdio server with the 8 dev tools
   version, --version      Print version
   help, --help            Show this help
 
@@ -76,6 +77,8 @@ Examples:
   mc-dev-serve logs paper-1 --limit 3
   mc-dev-serve diff paper-1 pumpkin-1 --scenario movement-zero-pullback
   mc-dev-serve diff paper-1 pumpkin-1 --all-builtins --top 5 --out /tmp/diff
+  mc-dev-serve bench paper-1 --bots 10 --scenario idle-load --duration 30s
+  mc-dev-serve bench paper-1 --profiler jfr --allow-shared --top 5 --out /tmp/bench
   mc-dev-serve reset paper-1
 
 Daemon flags:
@@ -114,6 +117,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return cmd.runLogs(ctx, args[1:])
 	case "diff":
 		return cmd.runDiff(ctx, args[1:])
+	case "bench":
+		return cmd.runBench(ctx, args[1:])
 	case "reset":
 		return cmd.runReset(ctx, args[1:])
 	case "stop":
@@ -165,7 +170,7 @@ func (c command) writeJSON(v any) int {
 }
 
 // boolFlags are the flags of every subcommand that carry no value.
-var boolFlags = map[string]bool{"json": true, "all-builtins": true}
+var boolFlags = map[string]bool{"json": true, "all-builtins": true, "allow-shared": true}
 
 // splitArgs separates flags from positional arguments, so a caller may write
 // "deploy paper-1 --file build.jar" instead of being forced to put every flag

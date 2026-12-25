@@ -5,7 +5,9 @@ package cli
 
 import (
 	"github.com/smile-minecraft/mc-dev-serve/internal/api"
+	"github.com/smile-minecraft/mc-dev-serve/internal/bench"
 	"github.com/smile-minecraft/mc-dev-serve/internal/diff"
+	"github.com/smile-minecraft/mc-dev-serve/internal/profiler"
 )
 
 // InstanceSummary is the compact projection of one instance. It is the shape
@@ -121,6 +123,56 @@ type DiffResult struct {
 	DurationMs      float64       `json:"durationMs"`
 	Metrics         diff.Metrics  `json:"metrics"`
 	Scenarios       []diff.Report `json:"scenarios,omitempty"`
+}
+
+// BenchResult is returned by "bench" and the dev_serve_bench tool. It carries
+// the compact MSPT percentiles, the memory trend, the Top-N hotspots and the
+// Folia cross-thread exceptions of one load run, plus the path of the complete
+// JSON report so a caller reads the full lists only when it needs them.
+type BenchResult struct {
+	Instance        string                    `json:"instance"`
+	Core            string                    `json:"core"`
+	Bots            int                       `json:"bots"`
+	CompletedBots   int                       `json:"completedBots"`
+	Scenario        string                    `json:"scenario"`
+	DurationMs      float64                   `json:"durationMs"`
+	Exclusive       bool                      `json:"exclusive"`
+	BenchmarkValid  bool                      `json:"benchmarkValid"`
+	Warning         string                    `json:"warning,omitempty"`
+	Profiler        string                    `json:"profiler"`
+	MSPT            profiler.MSPTStats        `json:"mspt"`
+	Memory          profiler.MemoryTrend      `json:"memory"`
+	Hotspots        []profiler.Hotspot        `json:"hotspots"`
+	FoliaExceptions []profiler.FoliaException `json:"foliaExceptions"`
+	ReportPath      string                    `json:"reportPath"`
+}
+
+// summarizeBench projects one benchmark report onto the compact schema.
+func summarizeBench(report bench.Report) BenchResult {
+	result := BenchResult{
+		Instance:        report.Instance,
+		Core:            report.Core,
+		Bots:            report.Bots,
+		CompletedBots:   report.CompletedBots,
+		Scenario:        report.Scenario,
+		DurationMs:      report.DurationMs,
+		Exclusive:       report.Exclusive,
+		BenchmarkValid:  report.BenchmarkValid,
+		Warning:         report.Warning,
+		Profiler:        report.Profiler,
+		MSPT:            report.MSPT,
+		Memory:          report.Memory,
+		Hotspots:        report.Hotspots,
+		FoliaExceptions: report.FoliaExceptions,
+		ReportPath:      report.ReportPath,
+	}
+	if result.Hotspots == nil {
+		result.Hotspots = []profiler.Hotspot{}
+	}
+	if result.FoliaExceptions == nil {
+		result.FoliaExceptions = []profiler.FoliaException{}
+	}
+	return result
 }
 
 // summarizeInstance projects a daemon instance view onto the compact schema.

@@ -90,6 +90,9 @@ type Server struct {
 	instanceErr error
 	// packs serves the resource pack of every instance at /packs/.
 	packs *packhost.Host
+	// bench is the exclusive benchmark lock. A benchmark holds it for the
+	// whole run, so two benchmarks never measure the container at once.
+	bench benchLock
 
 	mu     sync.Mutex
 	closed bool
@@ -127,6 +130,7 @@ func New(cfg Config) *Server {
 	mux.HandleFunc(api.InstancesPath, s.handleInstances)
 	mux.HandleFunc(api.InstancePathPrefix, s.handleInstance)
 	mux.HandleFunc(api.DiagnosticsParsePath, s.handleDiagnosticsParse)
+	mux.HandleFunc(api.BenchLockPath, s.handleBenchLock)
 	mux.Handle(api.PacksPrefix, s.packs)
 	s.httpSrv = &http.Server{
 		Handler:           mux,

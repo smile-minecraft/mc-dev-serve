@@ -18,6 +18,7 @@ const (
 	ToolLogs   = "dev_serve_logs"
 	ToolReset  = "dev_serve_reset"
 	ToolDiff   = "dev_serve_diff"
+	ToolBench  = "dev_serve_bench"
 )
 
 // callToolResult is the MCP CallToolResult.
@@ -212,6 +213,31 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				AdditionalProperties: false,
 			},
 		},
+		{
+			Name: ToolBench,
+			Description: "Run the multi-bot load benchmark of one instance through the code daemon. " +
+				"The daemon expects an exclusive benchmark lock, so the run is refused while another instance " +
+				"of the container competes for the same CPU and RAM, and allowShared is reported as not a valid baseline. " +
+				"BloodCraft bots drive the load while memory and MSPT are sampled. " +
+				"Returns the compact MSPT percentiles, the memory trend, the Top-N Spark or JFR hotspots, " +
+				"the Folia cross-thread exceptions and the path of the complete JSON report.",
+			InputSchema: inputSchema{
+				Type: "object",
+				Properties: map[string]schemaProperty{
+					"instance":      {Type: "string", Description: "Instance id to benchmark; it must be running."},
+					"bots":          {Type: "integer", Description: "Number of BloodCraft bots that drive the load; zero uses the default of 10.", Minimum: &minZero},
+					"scenario":      {Type: "string", Description: "Load scenario name or file; empty uses idle-load."},
+					"duration":      {Type: "string", Description: "How long the load lasts, for example 30s or 2m; empty uses 30s."},
+					"profiler":      {Type: "string", Description: "Profiler to collect: auto, spark, jfr or none.", Enum: []string{"auto", "spark", "jfr", "none"}},
+					"allowShared":   {Type: "boolean", Description: "Run next to other instances; the result is never a valid MSPT baseline."},
+					"top":           {Type: "integer", Description: "Cap the returned hotspots and exceptions; zero uses the default of 10.", Minimum: &minZero},
+					"out":           {Type: "string", Description: "Directory that receives the complete report and the bot metrics."},
+					"bloodcraftBin": {Type: "string", Description: "BloodCraft CLI to drive; empty uses BLOODCRAFT_BIN or bloodcraft on PATH."},
+				},
+				Required:             []string{"instance"},
+				AdditionalProperties: false,
+			},
+		},
 	}
 }
 
@@ -363,6 +389,36 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 			Target:        in.Target,
 			Scenario:      in.Scenario,
 			AllBuiltins:   in.AllBuiltins,
+			Top:           in.Top,
+			Out:           in.Out,
+			BloodCraftBin: in.BloodCraftBin,
+		})
+
+	case ToolBench:
+		var in struct {
+			Instance      string `json:"instance"`
+			Bots          int    `json:"bots"`
+			Scenario      string `json:"scenario"`
+			Duration      string `json:"duration"`
+			Profiler      string `json:"profiler"`
+			AllowShared   bool   `json:"allowShared"`
+			Top           int    `json:"top"`
+			Out           string `json:"out"`
+			BloodCraftBin string `json:"bloodcraftBin"`
+		}
+		if err := decodeArgs(args, &in); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(in.Instance) == "" {
+			return nil, paramErrorf("instance is required")
+		}
+		return s.ops.Bench(ctx, cli.BenchParams{
+			Instance:      in.Instance,
+			Bots:          in.Bots,
+			Scenario:      in.Scenario,
+			Duration:      in.Duration,
+			Profiler:      in.Profiler,
+			AllowShared:   in.AllowShared,
 			Top:           in.Top,
 			Out:           in.Out,
 			BloodCraftBin: in.BloodCraftBin,
