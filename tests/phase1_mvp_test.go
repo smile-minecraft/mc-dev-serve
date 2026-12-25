@@ -248,7 +248,7 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	wantTools := []string{
 		mcp.ToolStart, mcp.ToolList, mcp.ToolDeploy,
 		mcp.ToolExec, mcp.ToolLogs, mcp.ToolReset,
-		mcp.ToolDiff,
+		mcp.ToolDiff, mcp.ToolBench,
 	}
 	if len(tools) != len(wantTools) {
 		t.Fatalf("tool count = %d, want %d", len(tools), len(wantTools))
