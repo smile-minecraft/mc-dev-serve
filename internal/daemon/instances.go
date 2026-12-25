@@ -174,6 +174,10 @@ func (s *Server) handleInstance(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.deployInstance(w, r, mgr, id)
+	case api.InstanceExecAction:
+		s.execInstance(w, r, mgr, id)
+	case api.InstanceLogsAction:
+		s.logsInstance(w, r, mgr, id)
 	default:
 		s.writeJSON(w, http.StatusNotFound, api.ErrorResponse{
 			Code:    "not_found",

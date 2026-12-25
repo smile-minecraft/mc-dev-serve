@@ -41,6 +41,11 @@ type Config struct {
 	// Instances overrides the instance manager. Nil builds the default one
 	// from the shared cache, the downloader and the JRE manager.
 	Instances *instance.Manager
+	// MSMPURL resolves the MSMP WebSocket endpoint of one instance. Nil keeps
+	// MSMP disabled, so every core falls back to its console channel.
+	MSMPURL func(instanceID string) string
+	// MSMPSecret resolves the MSMP secret token of one instance.
+	MSMPSecret func(instanceID string) string
 }
 
 // withDefaults fills unset fields with defaults.
@@ -100,6 +105,7 @@ func New(cfg Config) *Server {
 	mux.HandleFunc(api.InfoPath, s.handleInfo)
 	mux.HandleFunc(api.InstancesPath, s.handleInstances)
 	mux.HandleFunc(api.InstancePathPrefix, s.handleInstance)
+	mux.HandleFunc(api.DiagnosticsParsePath, s.handleDiagnosticsParse)
 	s.httpSrv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
