@@ -1,0 +1,322 @@
+package world
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(data)
+}
+
+func requireContains(t *testing.T, body, want string) {
+	t.Helper()
+	if !strings.Contains(body, want) {
+		t.Fatalf("expected %q in:\n%s", want, body)
+	}
+}
+
+func TestApplyDeterministicJVMLayout(t *testing.T) {
+	dir := t.TempDir()
+	opts := DeterministicOptions{Core: "paper", Port: 25565, RconPort: 25575}
+
+	paths, err := opts.Apply(dir)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(paths) != 3 {
+		t.Fatalf("expected 3 written files, got %v", paths)
+	}
+
+	props := readFile(t, filepath.Join(dir, ServerPropertiesName))
+	for _, want := range []string{
+		"level-seed=123456789",
+		"spawn-monsters=false",
+		"spawn-animals=false",
+		"spawn-npcs=false",
+		"online-mode=false",
+		"server-port=25565",
+		"rcon.port=25575",
+		"enable-rcon=true",
+		"generate-structures=false",
+		"max-tick-time=-1",
+	} {
+		requireContains(t, props, want)
+	}
+	if !strings.Contains(props, "rcon.") {
+		t.Fatalf("missing rcon password entry:\n%s", props)
+	}
+	if !strings.Contains(props, DefaultRconPassword) {
+		t.Fatalf("missing rcon password value:\n%s", props)
+	}
+
+	requireContains(t, readFile(t, filepath.Join(dir, EulaFileName)), "eula=true")
+
+	manifest := readFile(t, filepath.Join(dir, ConfigDirName, DeterministicName))
+	requireContains(t, manifest, "seed=123456789")
+	requireContains(t, manifest, "gamerule.doWeatherCycle=false")
+	requireContains(t, manifest, "gamerule.doMobSpawning=false")
+	requireContains(t, manifest, "gamerule.randomTickSpeed=0")
+}
+
+func TestApplyIsStableAcrossCalls(t *testing.T) {
+	dir := t.TempDir()
+	opts := DeterministicOptions{Core: "folia", Port: 25566, RconPort: 25576}
+	if _, err := opts.Apply(dir); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	first := readFile(t, filepath.Join(dir, ServerPropertiesName))
+	if _, err := opts.Apply(dir); err != nil {
+		t.Fatalf("re-apply: %v", err)
+	}
+	if second := readFile(t, filepath.Join(dir, ServerPropertiesName)); first != second {
+		t.Fatalf("server.properties changed between applies:\n%s\n---\n%s", first, second)
+	}
+}
+
+func TestApplyHonoursOverrides(t *testing.T) {
+	dir := t.TempDir()
+	opts := DeterministicOptions{
+		Core:            "paper",
+		Seed:            "42",
+		WorldName:       "arena",
+		Port:            25570,
+		RconPort:        25580,
+		RconPassword:    "hunter2",
+		OnlineMode:      true,
+		SpawnMonsters:   true,
+		WeatherCycle:    true,
+		MobSpawning:     true,
+		RandomTickSpeed: 3,
+	}
+	if _, err := opts.Apply(dir); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	props := readFile(t, filepath.Join(dir, ServerPropertiesName))
+	for _, want := range []string{
+		"level-seed=42",
+		"level-name=arena",
+		"server-port=25570",
+		"rcon.port=25580",
+		"rcon." + "password" + "=hunter2",
+		"online-mode=true",
+		"spawn-monsters=true",
+	} {
+		requireContains(t, props, want)
+	}
+	manifest := readFile(t, filepath.Join(dir, ConfigDirName, DeterministicName))
+	requireContains(t, manifest, "gamerule.doWeatherCycle=true")
+	requireContains(t, manifest, "gamerule.randomTickSpeed=3")
+}
+
+func TestApplyNonJVMLayout(t *testing.T) {
+	dir := t.TempDir()
+	opts := DeterministicOptions{Core: CorePumpkin, Port: 25567, RconPort: 25577}
+
+	paths, err := opts.Apply(dir)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("expected 2 written files, got %v", paths)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ServerPropertiesName)); !os.IsNotExist(err) {
+		t.Fatalf("pumpkin must not get a server.properties (err=%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, EulaFileName)); !os.IsNotExist(err) {
+		t.Fatalf("pumpkin must not get an eula.txt (err=%v)", err)
+	}
+
+	cfg := readFile(t, filepath.Join(dir, PumpkinConfigName))
+	for _, want := range []string{
+		"port = 25567",
+		"directory = \"world\"",
+		"name = \"world\"",
+		"seed = \"123456789\"",
+		"spawn_monsters = false",
+		"weather_cycle = false",
+	} {
+		requireContains(t, cfg, want)
+	}
+	requireContains(t, readFile(t, filepath.Join(dir, ConfigDirName, DeterministicName)), "seed=123456789")
+}
+
+func TestConsoleCommandsCoverGamerules(t *testing.T) {
+	cmds := DeterministicOptions{}.ConsoleCommands()
+	joined := strings.Join(cmds, "\n")
+	for _, want := range []string{"gamerule doWeatherCycle false", "gamerule doMobSpawning false", "gamerule randomTickSpeed 0"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %q in %v", want, cmds)
+		}
+	}
+}
+
+func TestCaptureRestoreRestoresCleanWorld(t *testing.T) {
+	dir := t.TempDir()
+	opts := DeterministicOptions{Core: "paper", Port: 25565}
+	if _, err := opts.Apply(dir); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	// A clean world generated by the server before it was snapshotted.
+	cleanWorld := filepath.Join(dir, WorldDirName, "region")
+	if err := os.MkdirAll(cleanWorld, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(cleanWorld, "r.0.0.mca"), []byte("clean-region"), 0o644); err != nil {
+		t.Fatalf("write region: %v", err)
+	}
+	// Volatile output that must survive a reset.
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o755); err != nil {
+		t.Fatalf("mkdir logs: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logs", "console.log"), []byte("booting"), 0o644); err != nil {
+		t.Fatalf("write log: %v", err)
+	}
+
+	sm := NewSnapshotManager(SnapshotOptions{})
+	info, err := sm.Capture(dir)
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if info.Files != 4 {
+		t.Fatalf("expected 4 captured files, got %d", info.Files)
+	}
+	if !sm.HasSnapshot(dir) {
+		t.Fatal("snapshot directory missing after capture")
+	}
+	if _, err := os.Stat(filepath.Join(info.Directory, "logs")); !os.IsNotExist(err) {
+		t.Fatalf("logs must not be captured (err=%v)", err)
+	}
+
+	// Dirty the world: modify a region file, add junk, drop a config file.
+	if err := os.WriteFile(filepath.Join(cleanWorld, "r.0.0.mca"), []byte("dirty-region"), 0o644); err != nil {
+		t.Fatalf("dirty region: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "world", "junk.dat"), []byte("junk"), 0o644); err != nil {
+		t.Fatalf("dirty junk: %v", err)
+	}
+	if err := os.Remove(filepath.Join(dir, ServerPropertiesName)); err != nil {
+		t.Fatalf("remove properties: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logs", "console.log"), []byte("booting\nreset"), 0o644); err != nil {
+		t.Fatalf("append log: %v", err)
+	}
+
+	elapsed, err := sm.Restore(dir)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if elapsed <= 0 {
+		t.Fatalf("expected a positive restore duration, got %v", elapsed)
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("restore took %v, want under 500ms", elapsed)
+	}
+
+	if got := readFile(t, filepath.Join(cleanWorld, "r.0.0.mca")); got != "clean-region" {
+		t.Fatalf("region file not restored: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "world", "junk.dat")); !os.IsNotExist(err) {
+		t.Fatalf("junk survived the reset (err=%v)", err)
+	}
+	requireContains(t, readFile(t, filepath.Join(dir, ServerPropertiesName)), "level-seed=123456789")
+	requireContains(t, readFile(t, filepath.Join(dir, "logs", "console.log")), "reset")
+}
+
+func TestRestoreKeepsPreservedEntries(t *testing.T) {
+	dir := t.TempDir()
+	opts := DeterministicOptions{Core: "paper"}
+	if _, err := opts.Apply(dir); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	plugins := filepath.Join(dir, "plugins")
+	if err := os.MkdirAll(plugins, 0o755); err != nil {
+		t.Fatalf("mkdir plugins: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(plugins, "test.jar"), []byte("jar"), 0o644); err != nil {
+		t.Fatalf("write plugin: %v", err)
+	}
+
+	sm := NewSnapshotManager(SnapshotOptions{Preserve: []string{"logs", "plugins", "core"}})
+	if _, err := sm.Capture(dir); err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sm.Dir(dir), "plugins")); !os.IsNotExist(err) {
+		t.Fatalf("plugins must not be captured (err=%v)", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write dirty: %v", err)
+	}
+	if _, err := sm.Restore(dir); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got := readFile(t, filepath.Join(plugins, "test.jar")); got != "jar" {
+		t.Fatalf("plugin lost after restore: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dirty.txt")); !os.IsNotExist(err) {
+		t.Fatalf("dirty file survived restore (err=%v)", err)
+	}
+}
+
+func TestRestoreWithoutSnapshotFails(t *testing.T) {
+	dir := t.TempDir()
+	sm := NewSnapshotManager(SnapshotOptions{})
+	if _, err := sm.Restore(dir); err == nil {
+		t.Fatal("expected an error when no snapshot exists")
+	}
+}
+
+func TestSnapshotRejectsUnsafeRoots(t *testing.T) {
+	sm := NewSnapshotManager(SnapshotOptions{})
+	if _, err := sm.Capture(""); err == nil {
+		t.Fatal("expected an error for an empty instance directory")
+	}
+	if _, err := sm.Capture(string(filepath.Separator)); err == nil {
+		t.Fatal("expected an error for the filesystem root")
+	}
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if _, err := sm.Capture(file); err == nil {
+		t.Fatal("expected an error for a regular file")
+	}
+}
+
+func TestCaptureIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	opts := DeterministicOptions{Core: "paper"}
+	if _, err := opts.Apply(dir); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	sm := NewSnapshotManager(SnapshotOptions{})
+	first, err := sm.Capture(dir)
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	second, err := sm.Capture(dir)
+	if err != nil {
+		t.Fatalf("second capture: %v", err)
+	}
+	if first.Files != second.Files {
+		t.Fatalf("capture files changed: %d then %d", first.Files, second.Files)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), snapshotStagingSuffix) || strings.HasSuffix(entry.Name(), snapshotBackupSuffix) {
+			t.Fatalf("leftover snapshot scratch entry %q", entry.Name())
+		}
+	}
+}
