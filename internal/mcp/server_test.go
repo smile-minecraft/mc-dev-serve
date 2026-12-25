@@ -171,7 +171,7 @@ func TestInitializeAndToolDiscovery(t *testing.T) {
 	list := decodeResponse(t, lines[2])
 	listResult, _ := list["result"].(map[string]any)
 	tools, _ := listResult["tools"].([]any)
-	want := []string{ToolStart, ToolList, ToolDeploy, ToolExec, ToolLogs, ToolReset}
+	want := []string{ToolStart, ToolList, ToolDeploy, ToolExec, ToolLogs, ToolReset, ToolDiff}
 	if len(tools) != len(want) {
 		t.Fatalf("tool count = %d, want %d", len(tools), len(want))
 	}

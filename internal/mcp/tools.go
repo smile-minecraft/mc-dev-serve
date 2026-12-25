@@ -17,6 +17,7 @@ const (
 	ToolExec   = "dev_serve_exec"
 	ToolLogs   = "dev_serve_logs"
 	ToolReset  = "dev_serve_reset"
+	ToolDiff   = "dev_serve_diff"
 )
 
 // callToolResult is the MCP CallToolResult.
@@ -182,6 +183,27 @@ func (s *Server) toolDefinitions() []toolDefinition {
 				AdditionalProperties: false,
 			},
 		},
+		{
+			Name: ToolDiff,
+			Description: "Diff an oracle instance against a target instance on a declarative parity scenario. " +
+				"Both BloodCraft clients replay the scenario at the same time, the block state, entity positions, " +
+				"pullbacks and packet streams are compared, and the response carries the ranked Top-N differences " +
+				"plus the path of the complete JSON report.",
+			InputSchema: inputSchema{
+				Type: "object",
+				Properties: map[string]schemaProperty{
+					"oracle":        {Type: "string", Description: "Instance id of the reference server."},
+					"target":        {Type: "string", Description: "Instance id of the server under test."},
+					"scenario":      {Type: "string", Description: "Scenario file path, builtin:<name> or builtin name."},
+					"allBuiltins":   {Type: "boolean", Description: "Run every builtin parity scenario instead of one."},
+					"top":           {Type: "integer", Description: "Cap the returned differences; zero uses the default of 10.", Minimum: &minZero},
+					"out":           {Type: "string", Description: "Directory that receives the traces and the report."},
+					"bloodcraftBin": {Type: "string", Description: "BloodCraft CLI to drive; empty uses BLOODCRAFT_BIN or bloodcraft on PATH."},
+				},
+				Required:             []string{"oracle", "target"},
+				AdditionalProperties: false,
+			},
+		},
 	}
 }
 
@@ -306,6 +328,35 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 			return nil, paramErrorf("instance is required")
 		}
 		return s.ops.Reset(ctx, cli.ResetParams{Instance: in.Instance})
+
+	case ToolDiff:
+		var in struct {
+			Oracle        string `json:"oracle"`
+			Target        string `json:"target"`
+			Scenario      string `json:"scenario"`
+			AllBuiltins   bool   `json:"allBuiltins"`
+			Top           int    `json:"top"`
+			Out           string `json:"out"`
+			BloodCraftBin string `json:"bloodcraftBin"`
+		}
+		if err := decodeArgs(args, &in); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(in.Oracle) == "" {
+			return nil, paramErrorf("oracle is required")
+		}
+		if strings.TrimSpace(in.Target) == "" {
+			return nil, paramErrorf("target is required")
+		}
+		return s.ops.Diff(ctx, cli.DiffParams{
+			Oracle:        in.Oracle,
+			Target:        in.Target,
+			Scenario:      in.Scenario,
+			AllBuiltins:   in.AllBuiltins,
+			Top:           in.Top,
+			Out:           in.Out,
+			BloodCraftBin: in.BloodCraftBin,
+		})
 
 	default:
 		return nil, paramErrorf("unknown tool %q", name)

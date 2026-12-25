@@ -85,8 +85,17 @@ func TestRunMCPStdio(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[1]), &tools); err != nil {
 		t.Fatalf("decode tools/list %q: %v", lines[1], err)
 	}
-	if len(tools.Result.Tools) != 6 {
-		t.Fatalf("expected 6 tools, got %d: %q", len(tools.Result.Tools), lines[1])
+	if len(tools.Result.Tools) < 7 {
+		t.Fatalf("expected at least 7 tools, got %d: %q", len(tools.Result.Tools), lines[1])
+	}
+	seen := make(map[string]bool, len(tools.Result.Tools))
+	for _, tool := range tools.Result.Tools {
+		seen[tool.Name] = true
+	}
+	for _, want := range []string{"dev_serve_start", "dev_serve_list", "dev_serve_deploy", "dev_serve_exec", "dev_serve_logs", "dev_serve_reset", "dev_serve_diff"} {
+		if !seen[want] {
+			t.Fatalf("expected tool %q in tools/list, got %q", want, lines[1])
+		}
 	}
 
 	if !strings.Contains(lines[2], "structuredContent") {
