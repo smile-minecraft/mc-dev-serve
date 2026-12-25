@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/smile-minecraft/mc-dev-serve/internal/api"
+	"github.com/smile-minecraft/mc-dev-serve/internal/packhost"
 	"github.com/smile-minecraft/mc-dev-serve/internal/world"
 )
 
@@ -81,6 +82,16 @@ type Options struct {
 	StopTimeout time.Duration
 	// World overrides the deterministic test-world defaults of every instance.
 	World world.DeterministicOptions
+	// Packs hosts the resource pack of every instance; nil disables pack
+	// hosting, so a request that carries a pack fails with ErrInvalidRequest.
+	Packs PackHost
+}
+
+// PackHost registers the resource pack the daemon serves for one instance.
+// *packhost.Host satisfies it.
+type PackHost interface {
+	Register(instanceID, filename string, data []byte, expectedSHA1 string) (packhost.HostedPack, error)
+	Unregister(instanceID string)
 }
 
 // Manager owns every instance of one daemon. All methods are safe for
@@ -91,6 +102,7 @@ type Manager struct {
 	snapshots *world.SnapshotManager
 	launcher  Launcher
 	cpu       *cpuTracker
+	packs     PackHost
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -135,6 +147,7 @@ func New(opts Options) (*Manager, error) {
 		snapshots: opts.Snapshots,
 		launcher:  opts.Launcher,
 		cpu:       newCPUTracker(),
+		packs:     opts.Packs,
 		ctx:       ctx,
 		cancel:    cancel,
 		instances: make(map[string]*instance),
@@ -170,6 +183,9 @@ type instance struct {
 	stoppedAt time.Time
 	lastError string
 	restoreMs float64
+	// pack is the resource pack the built-in host currently serves for this
+	// instance.
+	pack *api.HostedPackView
 }
 
 // Start launches an instance. An empty request id derives one from the core
@@ -191,6 +207,15 @@ func (m *Manager) Start(ctx context.Context, req api.StartInstanceRequest) (api.
 
 	inst.opMu.Lock()
 	defer inst.opMu.Unlock()
+
+	if req.Pack != nil {
+		if _, err := m.hostPack(inst, *req.Pack); err != nil {
+			if created {
+				m.drop(inst.id)
+			}
+			return api.InstanceView{}, err
+		}
+	}
 
 	if err := m.startLocked(ctx, inst, req.Port, req.RconPort); err != nil {
 		if created {
@@ -255,6 +280,7 @@ func (m *Manager) Delete(ctx context.Context, id string) (api.InstanceView, erro
 	}
 	view := m.view(inst)
 	m.drop(inst.id)
+	m.unregisterPack(inst.id)
 	if err := os.RemoveAll(inst.dir); err != nil {
 		return view, fmt.Errorf("instance: remove %s: %w", inst.dir, err)
 	}
@@ -320,7 +346,7 @@ func (m *Manager) Deploy(ctx context.Context, id string, req api.DeployRequest) 
 	if kind == "" {
 		kind = api.DeployKindPlugin
 	}
-	if kind != api.DeployKindPlugin && kind != api.DeployKindCore {
+	if kind != api.DeployKindPlugin && kind != api.DeployKindCore && kind != api.DeployKindPack {
 		return api.DeployResponse{}, fmt.Errorf("%w: unsupported deploy kind %q", ErrInvalidRequest, req.Kind)
 	}
 	strategy := strings.ToLower(strings.TrimSpace(req.Strategy))
@@ -330,6 +356,10 @@ func (m *Manager) Deploy(ctx context.Context, id string, req api.DeployRequest) 
 	if strategy != api.DeployStrategyReload && strategy != api.DeployStrategyRestart {
 		return api.DeployResponse{}, fmt.Errorf("%w: unsupported deploy strategy %q", ErrInvalidRequest, req.Strategy)
 	}
+	if kind == api.DeployKindPack {
+		return m.deployPack(ctx, inst, req, strategy)
+	}
+
 	filename, err := safeFilename(req.Filename)
 	if err != nil {
 		return api.DeployResponse{}, err
@@ -400,6 +430,140 @@ func (m *Manager) Deploy(ctx context.Context, id string, req api.DeployRequest) 
 	}
 
 	return api.DeployResponse{Instance: m.view(inst), Deployed: result}, nil
+}
+
+// SetPackHost wires the resource pack host the manager registers packs in. The
+// daemon calls it once the host exists, so a manager built elsewhere still
+// hosts packs.
+func (m *Manager) SetPackHost(host PackHost) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.packs = host
+}
+
+// packHost returns the configured pack host, or nil when hosting is disabled.
+func (m *Manager) packHost() PackHost {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.packs
+}
+
+// unregisterPack drops the pack of one instance from the host.
+func (m *Manager) unregisterPack(id string) {
+	if host := m.packHost(); host != nil {
+		host.Unregister(id)
+	}
+}
+
+// hostPack decodes one pack upload, registers it in the pack host under the
+// instance id and records the URL the instance configuration points at. A
+// wrong SHA-1 is rejected before anything is hosted.
+func (m *Manager) hostPack(inst *instance, upload api.PackUpload) (api.HostedPackView, error) {
+	content := strings.TrimSpace(upload.ContentBase64)
+	if content == "" {
+		return api.HostedPackView{}, fmt.Errorf("%w: pack contentBase64 is required", ErrInvalidRequest)
+	}
+	data, err := base64.StdEncoding.DecodeString(content)
+	if err != nil {
+		return api.HostedPackView{}, fmt.Errorf("%w: pack content is not valid base64: %v", ErrInvalidRequest, err)
+	}
+	if len(data) == 0 {
+		return api.HostedPackView{}, fmt.Errorf("%w: pack content is empty", ErrInvalidRequest)
+	}
+	host := m.packHost()
+	if host == nil {
+		return api.HostedPackView{}, fmt.Errorf("%w: resource pack hosting is not configured", ErrInvalidRequest)
+	}
+	hosted, err := host.Register(inst.id, upload.Filename, data, upload.SHA1)
+	if err != nil {
+		return api.HostedPackView{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
+	}
+	view := api.HostedPackView{
+		URL:      hosted.URL,
+		SHA1:     hosted.SHA1,
+		Size:     hosted.Size,
+		Filename: hosted.Filename,
+		Version:  strings.TrimSpace(upload.Version),
+	}
+
+	inst.mu.Lock()
+	require := inst.worldOpts.RequireResourcePack
+	if upload.Require != nil {
+		require = *upload.Require
+	}
+	inst.worldOpts = inst.worldOpts.WithResourcePack(view.URL, view.SHA1, require)
+	recorded := view
+	inst.pack = &recorded
+	inst.mu.Unlock()
+	return view, nil
+}
+
+// deployPack hosts the resource pack of an instance, rewrites the resource-pack
+// keys of its server.properties and applies the deploy strategy.
+func (m *Manager) deployPack(ctx context.Context, inst *instance, req api.DeployRequest, strategy string) (api.DeployResponse, error) {
+	if strings.TrimSpace(req.Content) == "" {
+		return api.DeployResponse{}, fmt.Errorf("%w: content is required for a pack deploy", ErrInvalidRequest)
+	}
+
+	inst.opMu.Lock()
+	defer inst.opMu.Unlock()
+
+	view, err := m.hostPack(inst, api.PackUpload{
+		Filename:      req.Filename,
+		ContentBase64: req.Content,
+		SHA1:          req.SHA1,
+		Version:       req.Version,
+	})
+	if err != nil {
+		return api.DeployResponse{}, err
+	}
+
+	_, _, worldOpts := inst.provisioned()
+	result := api.DeployResult{
+		Kind:     api.DeployKindPack,
+		Strategy: strategy,
+		Filename: view.Filename,
+		Path:     view.URL,
+		Bytes:    view.Size,
+		SHA1:     view.SHA1,
+	}
+	if worldOpts.IsJVM() {
+		updates := map[string]string{
+			world.ResourcePackKey:     view.URL,
+			world.ResourcePackSHA1Key: view.SHA1,
+		}
+		if worldOpts.RequireResourcePack {
+			updates[world.ResourcePackRequiredKey] = "true"
+		}
+		if err := world.UpdateServerProperties(inst.dir, updates); err != nil {
+			return api.DeployResponse{}, err
+		}
+		result.Path = filepath.Join(inst.dir, world.ServerPropertiesName)
+	}
+
+	switch strategy {
+	case api.DeployStrategyReload:
+		command := strings.TrimSpace(req.Command)
+		if command == "" {
+			command = DefaultReloadCommand
+		}
+		if m.sendCommand(inst, command) {
+			result.Command = command
+			result.Reloaded = true
+		}
+	case api.DeployStrategyRestart:
+		port, rconPort := inst.ports()
+		if err := m.stopLocked(ctx, inst, false); err != nil {
+			return api.DeployResponse{}, err
+		}
+		if err := m.startLocked(ctx, inst, port, rconPort); err != nil {
+			return api.DeployResponse{}, err
+		}
+		result.Restarted = true
+	}
+
+	hosted := view
+	return api.DeployResponse{Instance: m.view(inst), Deployed: result, ResourcePack: &hosted}, nil
 }
 
 // SendCommand writes one console command to the stdin of a running instance.
@@ -833,6 +997,10 @@ func (m *Manager) view(inst *instance) api.InstanceView {
 		Error:     inst.lastError,
 
 		LastRestoreMs: inst.restoreMs,
+	}
+	if inst.pack != nil {
+		hosted := *inst.pack
+		view.ResourcePack = &hosted
 	}
 	pid := inst.pid
 	startedAt, stoppedAt := inst.startedAt, inst.stoppedAt

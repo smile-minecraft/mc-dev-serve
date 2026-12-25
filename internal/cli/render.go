@@ -54,6 +54,9 @@ func renderStart(w io.Writer, result StartResult) {
 	if len(inst.JVMArgs) > 0 {
 		fmt.Fprintf(w, "  jvm args:  %s\n", strings.Join(inst.JVMArgs, " "))
 	}
+	if pack := inst.ResourcePack; pack != nil {
+		fmt.Fprintf(w, "  pack:      %s (sha1 %s, %d bytes)\n", pack.URL, pack.SHA1, pack.Size)
+	}
 	if inst.Error != "" {
 		fmt.Fprintf(w, "  error:     %s\n", inst.Error)
 	}
@@ -92,6 +95,9 @@ func renderDeploy(w io.Writer, result DeploySummary) {
 	}
 	if result.State != "" {
 		fmt.Fprintf(w, "  state:   %s\n", result.State)
+	}
+	if pack := result.ResourcePack; pack != nil {
+		fmt.Fprintf(w, "  pack:    %s (sha1 %s, %d bytes)\n", pack.URL, pack.SHA1, pack.Size)
 	}
 }
 

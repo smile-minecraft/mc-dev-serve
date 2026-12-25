@@ -25,7 +25,9 @@ type InstanceSummary struct {
 	CPUs          int      `json:"cpus,omitempty"`
 	JVMArgs       []string `json:"jvmArgs,omitempty"`
 	LastRestoreMs float64  `json:"lastRestoreMs,omitempty"`
-	Error         string   `json:"error,omitempty"`
+	// ResourcePack is the pack the daemon hosts for this instance.
+	ResourcePack *api.HostedPackView `json:"resourcePack,omitempty"`
+	Error        string              `json:"error,omitempty"`
 }
 
 // StartResult is returned by "start" and the dev_serve_start tool.
@@ -42,17 +44,22 @@ type ListResult struct {
 
 // DeploySummary reports what one deployment did.
 type DeploySummary struct {
-	Instance  string `json:"instance"`
-	Kind      string `json:"kind"`
-	Strategy  string `json:"strategy"`
-	Filename  string `json:"filename"`
-	Path      string `json:"path"`
-	Bytes     int    `json:"bytes"`
-	SHA256    string `json:"sha256,omitempty"`
+	Instance string `json:"instance"`
+	Kind     string `json:"kind"`
+	Strategy string `json:"strategy"`
+	Filename string `json:"filename"`
+	Path     string `json:"path"`
+	Bytes    int    `json:"bytes"`
+	SHA256   string `json:"sha256,omitempty"`
+	// SHA1 is the hex SHA-1 of a deployed resource pack archive.
+	SHA1      string `json:"sha1,omitempty"`
 	Command   string `json:"command,omitempty"`
 	Reloaded  bool   `json:"reloaded"`
 	Restarted bool   `json:"restarted"`
 	State     string `json:"state,omitempty"`
+	// ResourcePack is the pack the daemon hosts for the instance after the
+	// deployment.
+	ResourcePack *api.HostedPackView `json:"resourcePack,omitempty"`
 }
 
 // ExecResult is returned by "exec" and the dev_serve_exec tool.
@@ -134,6 +141,10 @@ func summarizeInstance(view api.InstanceView) InstanceSummary {
 		LastRestoreMs: view.LastRestoreMs,
 		Error:         view.Error,
 	}
+	if view.ResourcePack != nil {
+		hosted := *view.ResourcePack
+		summary.ResourcePack = &hosted
+	}
 	if len(view.Quota.JVMArgs) > 0 {
 		summary.JVMArgs = append([]string(nil), view.Quota.JVMArgs...)
 	}
@@ -142,7 +153,7 @@ func summarizeInstance(view api.InstanceView) InstanceSummary {
 
 // summarizeDeploy projects a daemon deploy result onto the compact schema.
 func summarizeDeploy(instance string, view api.InstanceView, result api.DeployResult) DeploySummary {
-	return DeploySummary{
+	summary := DeploySummary{
 		Instance:  instance,
 		Kind:      result.Kind,
 		Strategy:  result.Strategy,
@@ -150,9 +161,15 @@ func summarizeDeploy(instance string, view api.InstanceView, result api.DeployRe
 		Path:      result.Path,
 		Bytes:     result.Bytes,
 		SHA256:    result.SHA256,
+		SHA1:      result.SHA1,
 		Command:   result.Command,
 		Reloaded:  result.Reloaded,
 		Restarted: result.Restarted,
 		State:     view.State,
 	}
+	if view.ResourcePack != nil {
+		hosted := *view.ResourcePack
+		summary.ResourcePack = &hosted
+	}
+	return summary
 }

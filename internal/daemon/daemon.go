@@ -18,6 +18,7 @@ import (
 
 	"github.com/smile-minecraft/mc-dev-serve/internal/api"
 	"github.com/smile-minecraft/mc-dev-serve/internal/instance"
+	"github.com/smile-minecraft/mc-dev-serve/internal/packhost"
 )
 
 const (
@@ -46,6 +47,13 @@ type Config struct {
 	MSMPURL func(instanceID string) string
 	// MSMPSecret resolves the MSMP secret token of one instance.
 	MSMPSecret func(instanceID string) string
+	// Packs hosts the resource packs every instance serves. Nil builds the
+	// default host, which the daemon mounts at /packs/.
+	Packs *packhost.Host
+	// PackBaseURL overrides the base URL the hosted resource pack URLs are
+	// rendered under. Empty derives http://127.0.0.1:<port> from the listen
+	// address, so a server inside the container can download its pack.
+	PackBaseURL string
 }
 
 // withDefaults fills unset fields with defaults.
@@ -80,6 +88,8 @@ type Server struct {
 	// instead of failing to start the whole daemon.
 	instances   *instance.Manager
 	instanceErr error
+	// packs serves the resource pack of every instance at /packs/.
+	packs *packhost.Host
 
 	mu     sync.Mutex
 	closed bool
@@ -89,15 +99,26 @@ type Server struct {
 func New(cfg Config) *Server {
 	cfg = cfg.withDefaults()
 	s := &Server{cfg: cfg, startedAt: time.Now().UTC()}
+
+	s.packs = cfg.Packs
+	if s.packs == nil {
+		s.packs = packhost.NewHost(cfg.PackBaseURL)
+	} else if cfg.PackBaseURL != "" {
+		s.packs.SetBaseURL(cfg.PackBaseURL)
+	}
+
 	if cfg.Instances != nil {
 		s.instances = cfg.Instances
 	} else {
-		mgr, err := newInstanceManager(cfg)
+		mgr, err := newInstanceManager(cfg, s.packs)
 		if err != nil {
 			s.instanceErr = err
 		} else {
 			s.instances = mgr
 		}
+	}
+	if s.instances != nil {
+		s.instances.SetPackHost(s.packs)
 	}
 
 	mux := http.NewServeMux()
@@ -106,6 +127,7 @@ func New(cfg Config) *Server {
 	mux.HandleFunc(api.InstancesPath, s.handleInstances)
 	mux.HandleFunc(api.InstancePathPrefix, s.handleInstance)
 	mux.HandleFunc(api.DiagnosticsParsePath, s.handleDiagnosticsParse)
+	mux.Handle(api.PacksPrefix, s.packs)
 	s.httpSrv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -135,6 +157,11 @@ func (s *Server) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.listener = ln
 	s.mu.Unlock()
+	if s.cfg.PackBaseURL == "" {
+		// The pack URLs point at this daemon by its loopback address, so a
+		// game server inside the container can download its pack.
+		s.packs.SetBaseURL(packBaseURL(ln.Addr()))
+	}
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -214,6 +241,15 @@ func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 		WorkDir:   s.cfg.WorkDir,
 		StartedAt: s.startedAt.Format(time.RFC3339Nano),
 	})
+}
+
+// packBaseURL renders the base URL resource pack links point at from the
+// address the daemon listens on.
+func packBaseURL(addr net.Addr) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return fmt.Sprintf("http://127.0.0.1:%d", tcp.Port)
+	}
+	return "http://" + addr.String()
 }
 
 func (s *Server) addr() string {
