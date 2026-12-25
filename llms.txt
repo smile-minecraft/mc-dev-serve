@@ -1,0 +1,16 @@
+# mc-dev-serve
+
+> All-in-one Docker sandbox, multi-server daemon, CLI, and MCP server for automated Minecraft server & plugin development, dual-server parity diffing, and benchmarking.
+
+## Repository Overview
+
+- Language: Go (single static binary with `CGO_ENABLED=0`) + single multi-arch Docker image (`linux/amd64`, `linux/arm64`)
+- Role in `smile-minecraft` 4-repo topology: Automated test server control plane (alongside `mc-spec`, `mc-asset`, and `BloodCraft`)
+- Planned CLI & MCP surface: `start`, `list`, `deploy`, `exec`, `logs`, `reset`, `diff`, `bench`, `daemon`, `mcp`
+
+## Key Files
+
+- [README.md](./README.md): English overview, architecture, and planned CLI/MCP specification
+- [README.zh-TW.md](./README.zh-TW.md): Traditional Chinese overview
+- [cmd/mc-dev-serve/main.go](./cmd/mc-dev-serve/main.go): Binary entrypoint
+- [.github/workflows/ci.yml](./.github/workflows/ci.yml): Formatting, vet, race tests, and cross-platform static build checks

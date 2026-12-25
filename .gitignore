@@ -1,0 +1,42 @@
+# Internal development docs and specs (never push to remote)
+.project-doc/
+
+# Local agent / workspace state
+.ultrawork/
+.smilework/
+.workbee/
+.honeycomb/
+
+# Local caches, runtime artifacts, logs, and databases
+.tmp/
+.cache/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+.env
+.env.*
+!.env.example
+
+# Build outputs
+/bin/
+/dist/
+/build/
+mc-dev-serve
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
