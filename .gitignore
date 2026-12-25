@@ -24,7 +24,7 @@
 /bin/
 /dist/
 /build/
-mc-dev-serve
+/mc-dev-serve
 *.exe
 *.dll
 *.so
