@@ -5,6 +5,7 @@ package cli
 
 import (
 	"github.com/smile-minecraft/mc-dev-serve/internal/api"
+	"github.com/smile-minecraft/mc-dev-serve/internal/diff"
 )
 
 // InstanceSummary is the compact projection of one instance. It is the shape
@@ -91,6 +92,28 @@ type ResetResult struct {
 // StopResult is returned by "stop".
 type StopResult struct {
 	Instance InstanceSummary `json:"instance"`
+}
+
+// DiffResult is returned by "diff" and the dev_serve_diff tool. It carries the
+// ranked Top-N differences, the counts per category and the path of the
+// complete JSON report instead of every difference, so a caller reads the
+// full document only when it needs to. A suite run adds one report per
+// scenario.
+type DiffResult struct {
+	Scenario        string        `json:"scenario"`
+	Oracle          diff.Side     `json:"oracle"`
+	Target          diff.Side     `json:"target"`
+	Passed          bool          `json:"passed"`
+	Verdict         string        `json:"verdict"`
+	Counts          diff.Counts   `json:"counts"`
+	TopDiffs        []diff.Diff   `json:"topDiffs"`
+	Truncated       bool          `json:"truncated"`
+	ReportPath      string        `json:"reportPath"`
+	OracleTracePath string        `json:"oracleTracePath"`
+	TargetTracePath string        `json:"targetTracePath"`
+	DurationMs      float64       `json:"durationMs"`
+	Metrics         diff.Metrics  `json:"metrics"`
+	Scenarios       []diff.Report `json:"scenarios,omitempty"`
 }
 
 // summarizeInstance projects a daemon instance view onto the compact schema.

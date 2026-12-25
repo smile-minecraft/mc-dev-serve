@@ -241,13 +241,14 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	}
 	session.notify("notifications/initialized", map[string]any{})
 
-	// Tool discovery reports exactly the six Phase 1 tools.
+	// Tool discovery reports exactly the Phase 1 tools plus the Phase 2 diff tool.
 	list := session.request(t, 2, "tools/list", map[string]any{})
 	listResult, _ := list["result"].(map[string]any)
 	tools, _ := listResult["tools"].([]any)
 	wantTools := []string{
 		mcp.ToolStart, mcp.ToolList, mcp.ToolDeploy,
 		mcp.ToolExec, mcp.ToolLogs, mcp.ToolReset,
+		mcp.ToolDiff,
 	}
 	if len(tools) != len(wantTools) {
 		t.Fatalf("tool count = %d, want %d", len(tools), len(wantTools))

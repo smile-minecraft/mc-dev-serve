@@ -53,11 +53,12 @@ Commands:
   deploy                  Upload a local artifact into a running instance
   exec                    Run one console command on an instance
   logs                    Print the ranked Top-N diagnostics of an instance log
+  diff                    Diff two instances on a declarative parity scenario
   reset                   Restore the clean world snapshot of an instance
   stop                    Gracefully stop an instance
   daemon                  Run the in-container daemon HTTP server (:7777)
   health (status)         Query daemon /healthz
-  mcp                     Serve the MCP stdio server with the 6 dev tools
+  mcp                     Serve the MCP stdio server with the 7 dev tools
   version, --version      Print version
   help, --help            Show this help
 
@@ -71,6 +72,8 @@ Examples:
   mc-dev-serve deploy paper-1 --file build/BloodCraft.jar --strategy reload
   mc-dev-serve exec paper-1 -- "tick freeze"
   mc-dev-serve logs paper-1 --limit 3
+  mc-dev-serve diff paper-1 pumpkin-1 --scenario movement-zero-pullback
+  mc-dev-serve diff paper-1 pumpkin-1 --all-builtins --top 5 --out /tmp/diff
   mc-dev-serve reset paper-1
 
 Daemon flags:
@@ -107,6 +110,8 @@ func Run(ctx context.Context, args []string, opts Options) int {
 		return cmd.runExec(ctx, args[1:])
 	case "logs":
 		return cmd.runLogs(ctx, args[1:])
+	case "diff":
+		return cmd.runDiff(ctx, args[1:])
 	case "reset":
 		return cmd.runReset(ctx, args[1:])
 	case "stop":
@@ -158,7 +163,7 @@ func (c command) writeJSON(v any) int {
 }
 
 // boolFlags are the flags of every subcommand that carry no value.
-var boolFlags = map[string]bool{"json": true}
+var boolFlags = map[string]bool{"json": true, "all-builtins": true}
 
 // splitArgs separates flags from positional arguments, so a caller may write
 // "deploy paper-1 --file build.jar" instead of being forced to put every flag
