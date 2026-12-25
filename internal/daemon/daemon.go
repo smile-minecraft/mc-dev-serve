@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/smile-minecraft/mc-dev-serve/internal/api"
+	"github.com/smile-minecraft/mc-dev-serve/internal/instance"
 )
 
 const (
@@ -37,6 +38,9 @@ type Config struct {
 	Version  string
 	// ShutdownTimeout bounds graceful shutdown; zero selects the default.
 	ShutdownTimeout time.Duration
+	// Instances overrides the instance manager. Nil builds the default one
+	// from the shared cache, the downloader and the JRE manager.
+	Instances *instance.Manager
 }
 
 // withDefaults fills unset fields with defaults.
@@ -66,6 +70,12 @@ type Server struct {
 	httpSrv   *http.Server
 	listener  net.Listener
 
+	// instances runs the isolated game server processes. instanceErr keeps the
+	// reason the manager could not be prepared, so the API can report it
+	// instead of failing to start the whole daemon.
+	instances   *instance.Manager
+	instanceErr error
+
 	mu     sync.Mutex
 	closed bool
 }
@@ -74,9 +84,22 @@ type Server struct {
 func New(cfg Config) *Server {
 	cfg = cfg.withDefaults()
 	s := &Server{cfg: cfg, startedAt: time.Now().UTC()}
+	if cfg.Instances != nil {
+		s.instances = cfg.Instances
+	} else {
+		mgr, err := newInstanceManager(cfg)
+		if err != nil {
+			s.instanceErr = err
+		} else {
+			s.instances = mgr
+		}
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc(api.HealthPath, s.handleHealth)
 	mux.HandleFunc(api.InfoPath, s.handleInfo)
+	mux.HandleFunc(api.InstancesPath, s.handleInstances)
+	mux.HandleFunc(api.InstancePathPrefix, s.handleInstance)
 	s.httpSrv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -133,7 +156,8 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 }
 
-// Shutdown gracefully stops the HTTP server.
+// Shutdown gracefully stops the HTTP server and every running instance, so no
+// game server outlives the daemon.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	if s.closed {
@@ -142,7 +166,22 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	s.closed = true
 	s.mu.Unlock()
-	return s.httpSrv.Shutdown(ctx)
+
+	err := s.httpSrv.Shutdown(ctx)
+	if s.instances != nil {
+		stopCtx := ctx
+		if ctx.Err() != nil {
+			// The HTTP drain consumed the grace period. Give the instances
+			// their own bounded window so they still stop cleanly.
+			var cancel context.CancelFunc
+			stopCtx, cancel = context.WithTimeout(context.Background(), DefaultShutdownTimeout)
+			defer cancel()
+		}
+		if instanceErr := s.instances.ShutdownAll(stopCtx); instanceErr != nil && err == nil {
+			err = instanceErr
+		}
+	}
+	return err
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, status int, v any) {
