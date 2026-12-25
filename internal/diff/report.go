@@ -49,13 +49,16 @@ type Metrics struct {
 // Top-N differences instead of every difference, and the path of the complete
 // JSON report so a caller reads the full document only when it needs to.
 type Report struct {
-	Scenario        string  `json:"scenario"`
-	Oracle          Side    `json:"oracle"`
-	Target          Side    `json:"target"`
-	Passed          bool    `json:"passed"`
-	Verdict         string  `json:"verdict"`
-	Counts          Counts  `json:"counts"`
-	TopDiffs        []Diff  `json:"topDiffs"`
+	Scenario string `json:"scenario"`
+	Oracle   Side   `json:"oracle"`
+	Target   Side   `json:"target"`
+	Passed   bool   `json:"passed"`
+	Verdict  string `json:"verdict"`
+	Counts   Counts `json:"counts"`
+	TopDiffs []Diff `json:"topDiffs"`
+	// Diffs holds the complete un-truncated list of differences in persisted
+	// report files. It is omitted from compact in-memory/CLI/MCP responses.
+	Diffs           []Diff  `json:"diffs,omitempty"`
 	Truncated       bool    `json:"truncated"`
 	ReportPath      string  `json:"reportPath"`
 	OracleTracePath string  `json:"oracleTracePath"`

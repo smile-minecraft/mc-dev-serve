@@ -96,7 +96,12 @@ func (o *Ops) Diff(ctx context.Context, params DiffParams) (DiffResult, error) {
 		reports = append(reports, report)
 	}
 	if reportOverride != "" && len(reports) == 1 {
-		if err := diff.WriteReport(reportOverride, reports[0]); err != nil {
+		fullReport, err := diff.ReadReport(reports[0].ReportPath)
+		if err != nil {
+			return DiffResult{}, err
+		}
+		fullReport.ReportPath = reportOverride
+		if err := diff.WriteReport(reportOverride, fullReport); err != nil {
 			return DiffResult{}, err
 		}
 		reports[0].ReportPath = reportOverride
@@ -131,6 +136,13 @@ func resolveDiffScenarios(params DiffParams) ([]*scenario.Scenario, error) {
 // report file path.
 func resolveDiffOutDir(out string) (dir, reportOverride string, err error) {
 	trimmed := strings.TrimSpace(out)
+	if trimmed != "" {
+		abs, absErr := filepath.Abs(trimmed)
+		if absErr != nil {
+			return "", "", fmt.Errorf("resolve diff output path %s: %w", trimmed, absErr)
+		}
+		trimmed = abs
+	}
 	if trimmed != "" && strings.HasSuffix(strings.ToLower(trimmed), ".json") {
 		reportOverride = trimmed
 		trimmed = filepath.Dir(trimmed)

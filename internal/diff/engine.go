@@ -159,7 +159,13 @@ func (e *Engine) Run(ctx context.Context, sc *scenario.Scenario) (Report, error)
 	if report.TopDiffs == nil {
 		report.TopDiffs = []Diff{}
 	}
-	if err := WriteReport(reportPath, report); err != nil {
+	fullReport := report
+	if diffs == nil {
+		fullReport.Diffs = []Diff{}
+	} else {
+		fullReport.Diffs = append([]Diff(nil), diffs...)
+	}
+	if err := WriteReport(reportPath, fullReport); err != nil {
 		return Report{}, fmt.Errorf("diff: %w", err)
 	}
 	return report, nil

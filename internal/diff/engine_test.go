@@ -813,6 +813,105 @@ func TestBloodCraftRunnerRejectsBadRequests(t *testing.T) {
 	}
 }
 
+func TestEnginePersistsCompleteDiffsWhileReturningCompactTopN(t *testing.T) {
+	sc := &scenario.Scenario{
+		Name: "many-diffs",
+		Steps: []scenario.Step{
+			{Type: scenario.StepBotAction, Action: "move", Position: &scenario.Vec3{X: 1, Y: 64, Z: 0}},
+		},
+	}
+	runner := &stubRunner{
+		divergeTarget: func(_ BotRequest, lines []string) []string {
+			out := append([]string{}, lines...)
+			for i := 0; i < 6; i++ {
+				out = append(out, traceLine(DirectionS2C, PacketBlockUpdate, i+1, map[string]any{
+					"x": i, "y": 64, "z": 0, "state": "minecraft:stone",
+				}))
+			}
+			return out
+		},
+	}
+	dir := t.TempDir()
+	engine, err := New(Options{
+		Oracle:    Side{Instance: "paper-1", Core: "paper", Host: "127.0.0.1", Port: 25565},
+		Target:    Side{Instance: "pumpkin-1", Core: "pumpkin", Host: "127.0.0.1", Port: 25566},
+		OutDir:    dir,
+		Top:       2,
+		Runner:    runner,
+		Commander: newStubCommander(),
+		Timeout:   5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	report, err := engine.Run(context.Background(), sc)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if report.Passed || !report.Truncated {
+		t.Fatalf("expected truncated failing report, got passed=%v truncated=%v counts=%+v", report.Passed, report.Truncated, report.Counts)
+	}
+	if len(report.TopDiffs) != 2 {
+		t.Fatalf("expected compact topDiffs len 2, got %d", len(report.TopDiffs))
+	}
+	if len(report.Diffs) != 0 {
+		t.Fatalf("expected in-memory compact report to omit full diffs, got %d", len(report.Diffs))
+	}
+	stored, err := ReadReport(report.ReportPath)
+	if err != nil {
+		t.Fatalf("ReadReport: %v", err)
+	}
+	if len(stored.Diffs) != stored.Counts.Total || len(stored.Diffs) <= len(report.TopDiffs) {
+		t.Fatalf("expected persisted report to contain all %d diffs, got %d", stored.Counts.Total, len(stored.Diffs))
+	}
+}
+
+func TestBloodCraftRunnerResolvesRelativeTracePath(t *testing.T) {
+	tmp := t.TempDir()
+	prev, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatalf("Chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(prev) })
+
+	if err := os.MkdirAll("relout", 0o755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	builtin, err := scenario.Builtin("block-place-break")
+	if err != nil {
+		t.Fatalf("Builtin: %v", err)
+	}
+	speedUp(builtin)
+
+	runner := &BloodCraftRunner{
+		Bin:  os.Args[0],
+		Args: []string{"-test.run=^TestBloodCraftHelperProcess$", "--"},
+	}
+	t.Setenv("MC_DEV_SERVE_DIFF_HELPER", "1")
+	res, err := runner.Run(context.Background(), BotRequest{
+		Side:      SideOracle,
+		Host:      "127.0.0.1",
+		Port:      25565,
+		Scenario:  builtin,
+		Phase:     0,
+		Steps:     builtin.Steps[:1],
+		TracePath: filepath.Join("relout", "oracle.jsonl"),
+		Timeout:   5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Run with relative trace path: %v", err)
+	}
+	if !filepath.IsAbs(res.TracePath) {
+		t.Fatalf("expected absolute trace path, got %q", res.TracePath)
+	}
+	if _, err := os.Stat(res.TracePath); err != nil {
+		t.Fatalf("expected trace file at %s: %v", res.TracePath, err)
+	}
+}
+
 // contains reports whether a list holds a value.
 func contains(values []string, want string) bool {
 	return indexOf(values, want) >= 0

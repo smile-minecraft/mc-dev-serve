@@ -120,7 +120,11 @@ func (r *BloodCraftRunner) Run(ctx context.Context, req BotRequest) (BotResult, 
 		bin = NewBloodCraftRunner("").Bin
 	}
 
-	stepsPath := fmt.Sprintf("%s.phase%d.json", req.TracePath, req.Phase)
+	tracePath, err := filepath.Abs(req.TracePath)
+	if err != nil {
+		return BotResult{}, fmt.Errorf("bloodcraft: resolve trace path %s: %w", req.TracePath, err)
+	}
+	stepsPath := fmt.Sprintf("%s.phase%d.json", tracePath, req.Phase)
 	timeout := req.Timeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -151,7 +155,7 @@ func (r *BloodCraftRunner) Run(ctx context.Context, req BotRequest) (BotResult, 
 		"run",
 		"--host", host,
 		"--port", strconv.Itoa(req.Port),
-		"--trace-packets", req.TracePath,
+		"--trace-packets", tracePath,
 		"--scenario", req.Scenario.Name,
 		"--steps", stepsPath,
 	)
@@ -159,12 +163,12 @@ func (r *BloodCraftRunner) Run(ctx context.Context, req BotRequest) (BotResult, 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, bin, args...)
-	cmd.Dir = filepath.Dir(req.TracePath)
+	cmd.Dir = filepath.Dir(tracePath)
 	start := time.Now()
 	output, err := cmd.CombinedOutput()
 	result := BotResult{
 		Side:       req.Side,
-		TracePath:  req.TracePath,
+		TracePath:  tracePath,
 		DurationMs: float64(time.Since(start).Microseconds()) / 1000,
 		Output:     strings.TrimSpace(string(output)),
 	}
