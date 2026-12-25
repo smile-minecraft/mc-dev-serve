@@ -68,8 +68,10 @@ returns; errors always go to stderr.
 
 Examples:
   mc-dev-serve start --core paper --memory 1024 --cpus 2 --plugin build/BloodCraft.jar
+  mc-dev-serve start --core paper --pack build/pack/manifest.json
   mc-dev-serve list --json
   mc-dev-serve deploy paper-1 --file build/BloodCraft.jar --strategy reload
+  mc-dev-serve deploy paper-1 --kind pack --file build/pack/manifest.json
   mc-dev-serve exec paper-1 -- "tick freeze"
   mc-dev-serve logs paper-1 --limit 3
   mc-dev-serve diff paper-1 pumpkin-1 --scenario movement-zero-pullback
@@ -220,6 +222,7 @@ func (c command) runStart(ctx context.Context, args []string) int {
 	memory := fs.Int("memory", 0, "memory quota in MB")
 	cpus := fs.Int("cpus", 0, "cpu quota")
 	seed := fs.String("seed", "", "world seed")
+	pack := fs.String("pack", "", "resource pack manifest.json or .zip the daemon hosts for this instance")
 	var plugins pluginFlag
 	fs.Var(&plugins, "plugin", "local plugin file deployed after start (repeatable)")
 	flags, positional := splitArgs(args)
@@ -243,6 +246,7 @@ func (c command) runStart(ctx context.Context, args []string) int {
 		MemoryMB: *memory,
 		CPUs:     *cpus,
 		Seed:     *seed,
+		Pack:     *pack,
 		Plugins:  plugins,
 	})
 	if err != nil {
@@ -291,7 +295,7 @@ func (c command) runDeploy(ctx context.Context, args []string) int {
 	instance := fs.String("instance", "", "target instance id")
 	file := fs.String("file", "", "local artifact to upload")
 	artifact := fs.String("artifact", "", "alias of --file")
-	kind := fs.String("kind", api.DeployKindPlugin, "artifact kind: plugin or core")
+	kind := fs.String("kind", api.DeployKindPlugin, "artifact kind: plugin, core or pack")
 	strategy := fs.String("strategy", api.DeployStrategyReload, "deploy strategy: reload or restart")
 	reloadCommand := fs.String("reload-command", "", "console command sent for the reload strategy")
 	flags, positional := splitArgs(args)

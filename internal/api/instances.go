@@ -11,6 +11,10 @@ const (
 	InstanceDeployAction = "deploy"
 	InstanceResetAction  = "reset"
 	InstanceStopAction   = "stop"
+
+	// PacksPrefix is the route prefix the built-in resource pack host serves
+	// below, for example /packs/paper-1/<sha1>.zip.
+	PacksPrefix = "/packs/"
 )
 
 // InstancePath returns the route of one instance.
@@ -47,7 +51,40 @@ const (
 	DeployKindPlugin = "plugin"
 	// DeployKindCore replaces the core artifact of the instance.
 	DeployKindCore = "core"
+	// DeployKindPack registers a resource pack in the built-in pack host and
+	// injects its URL and SHA-1 into server.properties.
+	DeployKindPack = "pack"
 )
+
+// PackUpload carries one resource pack archive to the daemon. The daemon
+// verifies the SHA-1 of the decoded archive before it hosts the pack.
+type PackUpload struct {
+	// Filename is the name the archive is hosted under.
+	Filename string `json:"filename,omitempty"`
+	// ContentBase64 is the base64-encoded archive payload.
+	ContentBase64 string `json:"contentBase64,omitempty"`
+	// SHA1 is the expected hex SHA-1 of the archive; the daemon rejects a
+	// mismatch instead of hosting the pack.
+	SHA1 string `json:"sha1,omitempty"`
+	// Version labels the pack, for example the mc-asset manifest version.
+	Version string `json:"version,omitempty"`
+	// Require forces clients to download the pack when true.
+	Require *bool `json:"require,omitempty"`
+}
+
+// HostedPackView describes one resource pack the daemon serves over HTTP.
+type HostedPackView struct {
+	// URL is the download URL written to resource-pack.
+	URL string `json:"url"`
+	// SHA1 is the hex SHA-1 of the archive written to resource-pack-sha1.
+	SHA1 string `json:"sha1"`
+	// Size is the archive length in bytes.
+	Size int `json:"size"`
+	// Filename is the name the archive is hosted under.
+	Filename string `json:"filename,omitempty"`
+	// Version labels the pack.
+	Version string `json:"version,omitempty"`
+}
 
 // ResourceQuota is the per-instance resource budget the daemon enforces.
 type ResourceQuota struct {
@@ -87,7 +124,9 @@ type InstanceView struct {
 	StoppedAt string          `json:"stoppedAt,omitempty"`
 	// LastRestoreMs is the measured duration of the last world reset.
 	LastRestoreMs float64 `json:"lastRestoreMs,omitempty"`
-	Error         string  `json:"error,omitempty"`
+	// ResourcePack is the pack the built-in host serves for this instance.
+	ResourcePack *HostedPackView `json:"resourcePack,omitempty"`
+	Error        string          `json:"error,omitempty"`
 }
 
 // WorldOptions overrides the deterministic test-world defaults of one
@@ -119,6 +158,9 @@ type StartInstanceRequest struct {
 	MemoryMB int           `json:"memoryMb,omitempty"`
 	CPUs     int           `json:"cpus,omitempty"`
 	World    *WorldOptions `json:"world,omitempty"`
+	// Pack is an optional resource pack the daemon hosts for the instance and
+	// writes into server.properties before the server starts.
+	Pack *PackUpload `json:"pack,omitempty"`
 }
 
 // ListInstancesResponse is returned by GET /api/v1/instances.
@@ -140,16 +182,22 @@ type DeployRequest struct {
 	Path string `json:"path,omitempty"`
 	// Command overrides the console command sent for the reload strategy.
 	Command string `json:"command,omitempty"`
+	// SHA1 is the expected hex SHA-1 of a deployed pack archive.
+	SHA1 string `json:"sha1,omitempty"`
+	// Version labels a deployed pack.
+	Version string `json:"version,omitempty"`
 }
 
 // DeployResult reports what a deployment did.
 type DeployResult struct {
-	Kind      string `json:"kind"`
-	Strategy  string `json:"strategy"`
-	Filename  string `json:"filename"`
-	Path      string `json:"path"`
-	Bytes     int    `json:"bytes"`
-	SHA256    string `json:"sha256,omitempty"`
+	Kind     string `json:"kind"`
+	Strategy string `json:"strategy"`
+	Filename string `json:"filename"`
+	Path     string `json:"path"`
+	Bytes    int    `json:"bytes"`
+	SHA256   string `json:"sha256,omitempty"`
+	// SHA1 is the hex SHA-1 of a deployed resource pack archive.
+	SHA1      string `json:"sha1,omitempty"`
 	Command   string `json:"command,omitempty"`
 	Reloaded  bool   `json:"reloaded"`
 	Restarted bool   `json:"restarted"`
@@ -159,6 +207,8 @@ type DeployResult struct {
 type DeployResponse struct {
 	Instance InstanceView `json:"instance"`
 	Deployed DeployResult `json:"deployed"`
+	// ResourcePack is the pack the built-in host serves after a pack deploy.
+	ResourcePack *HostedPackView `json:"resourcePack,omitempty"`
 }
 
 // ResetResponse is returned by POST /api/v1/instances/{id}/reset.

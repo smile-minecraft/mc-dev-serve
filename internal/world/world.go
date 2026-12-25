@@ -43,6 +43,13 @@ const (
 	EulaFileName = "eula.txt"
 	// ServerPropertiesName is the JVM server configuration file.
 	ServerPropertiesName = "server.properties"
+	// ResourcePackKey names the resource pack download URL in
+	// server.properties.
+	ResourcePackKey = "resource-pack"
+	// ResourcePackSHA1Key names the SHA-1 of that resource pack.
+	ResourcePackSHA1Key = "resource-pack-sha1"
+	// ResourcePackRequiredKey forces clients to download the pack.
+	ResourcePackRequiredKey = "resource-pack-required"
 	// PumpkinConfigName is the configuration file of the pumpkin core.
 	PumpkinConfigName = "pumpkin.toml"
 	// DeterministicName records the gamerules applied to a deterministic world.
@@ -107,6 +114,14 @@ type DeterministicOptions struct {
 	MaxPlayers int
 	// ViewDistance is the view (and simulation) distance in chunks.
 	ViewDistance int
+	// ResourcePackURL is the download URL written to resource-pack. Empty
+	// leaves the key out of server.properties.
+	ResourcePackURL string
+	// ResourcePackSHA1 is the lowercase hex SHA-1 of the pack written to
+	// resource-pack-sha1.
+	ResourcePackSHA1 string
+	// RequireResourcePack writes resource-pack-required=true.
+	RequireResourcePack bool
 }
 
 // WithDefaults fills every unset field with its deterministic default.
@@ -139,6 +154,15 @@ func (o DeterministicOptions) WithDefaults() DeterministicOptions {
 	if o.RandomTickSpeed < 0 {
 		o.RandomTickSpeed = 0
 	}
+	return o
+}
+
+// WithResourcePack returns a copy of the options hosting one resource pack.
+// An empty URL leaves the pack keys out of the generated configuration.
+func (o DeterministicOptions) WithResourcePack(url, sha1 string, required bool) DeterministicOptions {
+	o.ResourcePackURL = strings.TrimSpace(url)
+	o.ResourcePackSHA1 = strings.ToLower(strings.TrimSpace(sha1))
+	o.RequireResourcePack = required
 	return o
 }
 
@@ -196,6 +220,15 @@ func (o DeterministicOptions) ServerProperties() []Property {
 		{Key: "spawn-npcs", Value: strconv.FormatBool(o.SpawnNPCs)},
 		{Key: "view-distance", Value: strconv.Itoa(o.ViewDistance)},
 		{Key: "white-list", Value: "false"},
+	}
+	if o.ResourcePackURL != "" {
+		props = append(props, Property{Key: ResourcePackKey, Value: o.ResourcePackURL})
+		if o.ResourcePackSHA1 != "" {
+			props = append(props, Property{Key: ResourcePackSHA1Key, Value: o.ResourcePackSHA1})
+		}
+		if o.RequireResourcePack {
+			props = append(props, Property{Key: ResourcePackRequiredKey, Value: "true"})
+		}
 	}
 	sort.Slice(props, func(i, j int) bool { return props[i].Key < props[j].Key })
 	return props

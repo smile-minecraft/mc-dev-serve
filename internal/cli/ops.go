@@ -32,6 +32,9 @@ type StartParams struct {
 	MemoryMB int
 	CPUs     int
 	Seed     string
+	// Pack is a local mc-asset manifest.json or pack .zip the daemon hosts and
+	// writes into server.properties of the instance.
+	Pack string
 	// Plugins lists local artifact paths deployed after the instance runs.
 	Plugins []string
 }
@@ -101,6 +104,13 @@ func (o *Ops) Start(ctx context.Context, params StartParams) (StartResult, error
 	}
 	if seed := strings.TrimSpace(params.Seed); seed != "" {
 		req.World = &api.WorldOptions{Seed: &seed}
+	}
+	if pack := strings.TrimSpace(params.Pack); pack != "" {
+		upload, err := client.ReadPackUpload(pack)
+		if err != nil {
+			return StartResult{}, err
+		}
+		req.Pack = &upload
 	}
 
 	view, err := o.client.StartInstance(ctx, req)
@@ -286,10 +296,10 @@ func normalizeKind(kind string) (string, error) {
 	switch normalized := strings.ToLower(strings.TrimSpace(kind)); normalized {
 	case "":
 		return api.DeployKindPlugin, nil
-	case api.DeployKindPlugin, api.DeployKindCore:
+	case api.DeployKindPlugin, api.DeployKindCore, api.DeployKindPack:
 		return normalized, nil
 	default:
-		return "", fmt.Errorf("unsupported kind %q: use %s or %s", kind, api.DeployKindPlugin, api.DeployKindCore)
+		return "", fmt.Errorf("unsupported kind %q: use %s, %s or %s", kind, api.DeployKindPlugin, api.DeployKindCore, api.DeployKindPack)
 	}
 }
 

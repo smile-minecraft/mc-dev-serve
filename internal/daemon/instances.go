@@ -16,6 +16,7 @@ import (
 	"github.com/smile-minecraft/mc-dev-serve/internal/cache"
 	"github.com/smile-minecraft/mc-dev-serve/internal/downloader"
 	"github.com/smile-minecraft/mc-dev-serve/internal/instance"
+	"github.com/smile-minecraft/mc-dev-serve/internal/packhost"
 	"github.com/smile-minecraft/mc-dev-serve/internal/runtime"
 )
 
@@ -25,13 +26,15 @@ const (
 	// maxMultipartMemory is how much of an upload is buffered in memory before
 	// it is spilled to a temporary file.
 	maxMultipartMemory = 32 << 20
-	// maxStartBodyBytes bounds a start request body.
-	maxStartBodyBytes = 1 << 20
+	// maxStartBodyBytes bounds a start request body. A start request may carry
+	// a base64 resource pack, so it shares the deploy bound instead of the
+	// smaller control-plane limit.
+	maxStartBodyBytes = maxDeployBytes
 )
 
-// newInstanceManager wires the shared cache, downloader and JRE manager into an
-// instance manager.
-func newInstanceManager(cfg Config) (*instance.Manager, error) {
+// newInstanceManager wires the shared cache, downloader, JRE manager and pack
+// host into an instance manager.
+func newInstanceManager(cfg Config, packs *packhost.Host) (*instance.Manager, error) {
 	cacheMgr, err := cache.New(cfg.CacheDir)
 	if err != nil {
 		return nil, fmt.Errorf("prepare cache: %w", err)
@@ -44,11 +47,16 @@ func newInstanceManager(cfg Config) (*instance.Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("prepare runtime: %w", err)
 	}
+	var packHost instance.PackHost
+	if packs != nil {
+		packHost = packs
+	}
 	mgr, err := instance.New(instance.Options{
 		WorkDir:   cfg.WorkDir,
 		CacheDir:  cfg.CacheDir,
 		Artifacts: instance.NewDownloaderArtifacts(dl),
 		Runtimes:  instance.NewRuntimeJavas(rt),
+		Packs:     packHost,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("prepare instance manager: %w", err)
@@ -201,6 +209,10 @@ func (s *Server) handleInstanceResource(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			s.writeInstanceError(w, err)
 			return
+		}
+		// The pack of a deleted instance stops being served right away.
+		if s.packs != nil {
+			s.packs.Unregister(id)
 		}
 		s.writeJSON(w, http.StatusOK, view)
 	default:

@@ -85,6 +85,8 @@ func (s *Server) toolDefinitions() []toolDefinition {
 			Description: "Start one isolated Minecraft server instance inside the sandbox container. " +
 				"Each instance gets its own directory, port, memory limit and CPU quota. " +
 				"Optional local plugin files are uploaded and deployed right after the server reports running. " +
+				"An optional local resource pack (an mc-asset manifest.json or .zip) is hosted by the daemon " +
+				"and written into server.properties before the server starts. " +
 				"Returns the compact instance summary plus the deployments it performed.",
 			InputSchema: inputSchema{
 				Type: "object",
@@ -97,6 +99,11 @@ func (s *Server) toolDefinitions() []toolDefinition {
 					"memoryMb": {Type: "integer", Description: "Heap limit in MB, enforced as -Xmx on JVM cores.", Minimum: &minZero},
 					"cpus":     {Type: "integer", Description: "CPU quota of the instance.", Minimum: &minZero},
 					"seed":     {Type: "string", Description: "World seed; empty keeps the deterministic test seed."},
+					"pack": {
+						Type: "string",
+						Description: "Local mc-asset resource pack manifest.json or .zip the daemon hosts for the instance " +
+							"and writes into server.properties.",
+					},
 					"plugins": {
 						Type:        "array",
 						Description: "Local plugin files uploaded and deployed after start.",
@@ -119,16 +126,17 @@ func (s *Server) toolDefinitions() []toolDefinition {
 		},
 		{
 			Name: ToolDeploy,
-			Description: "Upload one local artifact (a plugin jar or a core) into an instance and install it. " +
-				"The reload strategy asks the running server to pick the artifact up, the restart strategy " +
-				"restarts the instance incrementally. Returns what was installed and how it took effect.",
+			Description: "Upload one local artifact (a plugin jar, a core or an mc-asset resource pack manifest) into " +
+				"an instance and install it. The reload strategy asks the running server to pick the artifact up, " +
+				"the restart strategy restarts the instance incrementally. A pack is hosted by the daemon and its URL " +
+				"and SHA-1 are written into server.properties. Returns what was installed and how it took effect.",
 			InputSchema: inputSchema{
 				Type: "object",
 				Properties: map[string]schemaProperty{
 					"instance": {Type: "string", Description: "Target instance id."},
 					"file":     {Type: "string", Description: "Path of the local artifact to upload."},
 					"filename": {Type: "string", Description: "Name to store the artifact under; defaults to the local file name."},
-					"kind":     {Type: "string", Description: "Artifact kind.", Enum: []string{"plugin", "core"}},
+					"kind":     {Type: "string", Description: "Artifact kind.", Enum: []string{"plugin", "core", "pack"}},
 					"strategy": {Type: "string", Description: "How the running server takes the artifact.", Enum: []string{"reload", "restart"}},
 					"command":  {Type: "string", Description: "Console command sent for the reload strategy; empty uses the core default."},
 				},
@@ -220,6 +228,7 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 			MemoryMB int      `json:"memoryMb"`
 			CPUs     int      `json:"cpus"`
 			Seed     string   `json:"seed"`
+			Pack     string   `json:"pack"`
 			Plugins  []string `json:"plugins"`
 		}
 		if err := decodeArgs(args, &in); err != nil {
@@ -237,6 +246,7 @@ func (s *Server) callTool(ctx context.Context, name string, args json.RawMessage
 			MemoryMB: in.MemoryMB,
 			CPUs:     in.CPUs,
 			Seed:     in.Seed,
+			Pack:     in.Pack,
 			Plugins:  in.Plugins,
 		})
 
