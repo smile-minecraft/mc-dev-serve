@@ -282,10 +282,10 @@ func isTmpfs(dir string) bool {
 
 func unescapeMountPath(s string) string {
 	replacer := strings.NewReplacer(
-		"\040", " ",
-		"\011", "\t",
-		"\012", "\n",
-		"\134", "\\",
+		`\040`, " ",
+		`\011`, "\t",
+		`\012`, "\n",
+		`\134`, "\\",
 	)
 	return replacer.Replace(s)
 }
