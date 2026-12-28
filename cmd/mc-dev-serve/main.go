@@ -17,7 +17,9 @@ import (
 	"github.com/smile-minecraft/mc-dev-serve/internal/mcp"
 )
 
-const version = "0.0.1-dev"
+// version is a variable so release builds can inject the tag through
+// -ldflags "-X main.version=...".
+var version = "0.1.0-dev"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
